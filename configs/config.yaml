@@ -1,0 +1,33 @@
+project:
+  name: "nih-chestxray-weakly-supervised-audit"
+  seed: 42
+  reference_paper: "Wang et al., CVPR 2017 (ChestX-ray8)"
+
+data:
+  image_size: [224, 224]
+  split_ratios: {train: 0.70, val: 0.10, test: 0.20}
+  patient_grouped: true
+  subset_15k_images: 14505
+  pathologies:
+    - atelectasis
+    - cardiomegaly
+    - consolidation
+    - edema
+    - effusion
+    - emphysema
+    - fibrosis
+    - hernia
+    - infiltration
+    - mass
+    - nodule
+    - pleural_thickening
+    - pneumonia
+    - pneumothorax
+
+training:
+  batch_size: 64
+  warmup_epochs: 3
+  warmup_lr: 0.001
+  finetune_epochs: 8
+  finetune_lr: 0.0001
+  unfreeze_from_layer: 100

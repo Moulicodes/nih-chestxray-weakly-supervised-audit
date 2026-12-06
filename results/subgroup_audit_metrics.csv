@@ -1,0 +1,8 @@
+Subgroup,Sample_Count,Positive_Rate_%,Mean_Macro_AUC
+View: PA (Standing),1768,41.06,0.7419
+View: AP (Portable/ICU),1012,52.77,0.7169
+Sex: Male,1573,42.28,0.7343
+Sex: Female,1207,49.3,0.7515
+Age: <40,932,42.81,0.7593
+Age: 40-65,1405,46.62,0.7416
+Age: >65,442,46.61,0.7034
