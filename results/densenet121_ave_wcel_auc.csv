@@ -1,0 +1,16 @@
+,densenet121_ave_wcel
+atelectasis,0.7264
+cardiomegaly,0.6861
+consolidation,0.7734
+edema,0.8864
+effusion,0.794
+emphysema,0.709
+fibrosis,0.6848
+hernia,0.668
+infiltration,0.6151
+mass,0.6574
+nodule,0.6104
+pleural_thickening,0.7389
+pneumonia,0.7024
+pneumothorax,0.7736
+MEAN_AUC,0.7161

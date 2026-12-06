@@ -1,0 +1,16 @@
+,resnet50_max_wcel
+atelectasis,0.7362
+cardiomegaly,0.6561
+consolidation,0.7094
+edema,0.8516
+effusion,0.8121
+emphysema,0.785
+fibrosis,0.6739
+hernia,0.9901
+infiltration,0.5996
+mass,0.644
+nodule,0.6407
+pleural_thickening,0.6952
+pneumonia,0.59
+pneumothorax,0.795
+MEAN_AUC,0.7271
