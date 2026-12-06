@@ -1,0 +1,204 @@
+\documentclass[conference]{IEEEtran}
+\usepackage[utf8]{inputenc}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{amsfonts}
+\usepackage{hyperref}
+\usepackage{multirow}
+\usepackage{xcolor}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue,
+    citecolor=blue,
+    urlcolor=blue
+}
+
+\title{Methodological Replication, Epidemiological Subgroup Auditing, and Weakly-Supervised Localization Analysis on NIH ChestX-ray14}
+
+\author{
+\IEEEauthorblockN{Mouli}
+\IEEEauthorblockA{Department of Computer Science and Engineering (Data Science)\\
+Vellore Institute of Technology, Vellore, India\\
+Repository: \url{https://github.com/Moulicodes/nih-chestxray-weakly-supervised-audit}}
+}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Deep learning models trained on hospital-scale chest radiograph repositories frequently achieve competitive aggregate Area Under the Receiver Operating Characteristic Curve (AUC-ROC) while concealing patient-level data leakage, demographic performance disparities, and anatomically spurious feature attribution. In this study, we present a leakage-free TensorFlow/Keras replication and clinical reliability audit of Wang et al.\ (CVPR 2017) on the NIH ChestX-ray14 dataset ($112,120$ radiographs across $30,805$ patients). Enforcing strict patient-grouped partitioning, our ResNet-50 + Transition Layer + Weighted Cross-Entropy Loss (\texttt{W-CEL}) baseline achieves a macro Test AUC of $\mathbf{0.7492}$ across 14 thoracic pathologies. Through four controlled ablations spanning spatial pooling (\texttt{AVE}, \texttt{MAX}, Log-Sum-Exp), imbalance-aware loss functions (\texttt{W-CEL} vs.\ Multi-Label Focal Loss), and backbone architectures (ResNet-50 vs.\ DenseNet-121), we demonstrate that average pooling paired with class-balanced \texttt{W-CEL} yields superior multi-label discrimination. Furthermore, epidemiological stratification exposes clinically significant generalization gaps across acquisition geometry (PA: $0.7419$ vs.\ portable AP: $0.7169$) and patient age ($<40$: $0.7593$ vs.\ $>65$: $0.7034$). Finally, quantitative Class Activation Mapping (CAM) evaluation against radiologist-annotated bounding boxes reveals strong spatial alignment for macro-structural findings such as Cardiomegaly ($\text{Hit@IoU}\ge 0.10 = 61.54\%$) alongside severe spatial resolution bottlenecks for sub-centimeter Nodules ($0.00\%$).
+\end{abstract}
+
+\begin{IEEEkeywords}
+Weakly-Supervised Learning, Thoracic Radiography, Clinical AI Auditing, Subgroup Fairness, Class Activation Mapping, Reproducibility
+\end{IEEEkeywords}
+
+\section{Introduction}
+Hospital-scale chest X-ray archives such as NIH ChestX-ray14 \cite{wang2017chestx} have catalyzed rapid progress in automated thoracic pathology screening. However, translating weakly-supervised radiological classifiers into clinical decision-support pipelines requires auditing beyond aggregate test AUC. Specifically, three failure modes routinely undermine clinical validity: (1) image-level random splitting that leaks repeat patient visits across training and evaluation partitions, inflating reported metrics; (2) hidden subgroup degradation across portable anteroposterior (AP) versus upright posteroanterior (PA) projections and geriatric cohorts; and (3) shortcut learning, where models exploit hospital tokens or chest tubes rather than true parenchymal pathology.
+
+To establish a rigorous methodological benchmark, this work implements a modular, end-to-end experimental audit addressing four research objectives:
+\begin{enumerate}
+    \item \textbf{Leakage-Free Replication:} Faithful network surgery of Wang et al.\ \cite{wang2017chestx} in TensorFlow/Keras under strict patient-level grouping.
+    \item \textbf{Controlled Ablation Matrix:} Isolating the effects of global spatial pooling, class-imbalance loss formulation, and backbone connectivity under identical splits.
+    \item \textbf{Epidemiological Fairness & Operating Thresholds:} Quantifying 1,000-iteration bootstrap confidence intervals, Youden's $J$ clinical thresholds, and subgroup disparities across view position, sex, and age.
+    \item \textbf{Anatomical Faithfulness:} Auditing transition-layer CAM heatmaps against unseen radiologist bounding boxes via Intersection-over-Union (IoU).
+\end{enumerate}
+
+\section{Methodology}
+
+\subsection{Dataset & Patient-Aware Partitioning}
+The NIH ChestX-ray14 corpus comprises $112,120$ frontal-view radiographs ($1024 \times 1024$ pixels) from $30,805$ unique patients annotated with 14 pathology labels extracted via radiology report text mining \cite{wang2017chestx}. Following Section 3.1 of Wang et al., images labeled ``No Finding'' are encoded as all-zero target vectors $\mathbf{y} \in \{0, 1\}^{14}$. To eliminate longitudinal patient leakage, all radiographs were partitioned by unique \texttt{Patient ID} using \texttt{GroupShuffleSplit} ($70\%$ Train: $78,873$ images; $10\%$ Validation: $10,953$ images; $20\%$ Test: $22,294$ images), verified to have zero overlapping patients. To enable rapid, controlled multi-architecture ablation within fixed GPU compute budgets while preserving every rare pathology class (including Hernia), a stratified patient-grouped subset ($10,223$ Train / $1,502$ Val / $2,780$ Test images) was constructed and held fixed across all experiments.
+
+\subsection{Network Surgery & Loss Formulation}
+Following Wang et al.\ \cite{wang2017chestx}, ImageNet-pretrained backbones (ResNet-50 \cite{he2016deep} and DenseNet-121 \cite{huang2017densely}) were stripped of their classification heads and extended with a $1 \times 1$ convolutional \textit{transition layer} ($S \times S \times D$, with $S=7, D=2048$ for ResNet-50) to decouple spatial feature representation from global aggregation. Three pooling operators were evaluated: Global Average Pooling (\texttt{AVE}), Global Max Pooling (\texttt{MAX}), and Log-Sum-Exp Pooling (\texttt{LSE}):
+\begin{equation}
+    x_p = \frac{1}{r} \log \left( \frac{1}{S^2} \sum_{i=1}^{S} \sum_{j=1}^{S} \exp(r \cdot x_{i,j}) \right), \quad r = 5.0
+\end{equation}
+To counter severe positive-to-negative class skew (e.g., $<0.3\%$ prevalence for Hernia), we implemented Wang et al.'s Weighted Cross-Entropy Loss (\texttt{W-CEL}):
+\begin{equation}
+    \mathcal{L}_{\text{W-CEL}}(\mathbf{y}, \hat{\mathbf{y}}) = -\sum_{c=1}^{14} \left[ \beta_{P,c} y_c \ln(\hat{y}_c) + \beta_{N,c} (1 - y_c) \ln(1 - \hat{y}_c) \right]
+\end{equation}
+where $\beta_{P,c} = (|P_c| + |N_c|)/|P_c|$ and $\beta_{N,c} = (|P_c| + |N_c|)/|N_c|$ denote inverse class frequencies computed strictly on the training split. All models were trained using a two-stage schedule on dual NVIDIA T4 GPUs: 3 epochs of head warmup ($\text{lr}=10^{-3}$) with frozen backbone weights, followed by fine-tuning upper convolutional blocks ($\text{lr}=10^{-4}$ with \texttt{ReduceLROnPlateau} and early stopping on validation macro AUC).
+
+\section{Experimental Results & Clinical Audit}
+
+\subsection{Baseline Replication & Controlled Ablations}
+Table~\ref{tab:ablation_matrix} summarizes test AUC-ROC performance across the baseline and four controlled ablations. Our ResNet-50 + \texttt{AVE} + \texttt{W-CEL} baseline achieves a macro Test AUC of $\mathbf{0.7492}$, closely matching Wang et al.'s published ResNet-50 benchmark ($\approx 0.745$) \cite{wang2017chestx}. Fluid-related and acute airspace findings exhibit strong separability—Edema ($0.8823$), Hernia ($0.8680$), Effusion ($0.8194$), and Pneumothorax ($0.8082$)—whereas diffuse, noisy text-mined labels such as Infiltration ($0.6516$) and Nodule ($0.6522$) represent the primary performance ceiling.
+
+\begin{table}[htbp]
+\centering
+\caption{Per-Pathology and Macro Test AUC-ROC Across Baseline and Controlled Ablations}
+\label{tab:ablation_matrix}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lccccc}
+\toprule
+\textbf{Pathology} & \textbf{ResNet50} & \textbf{ResNet50} & \textbf{ResNet50} & \textbf{ResNet50} & \textbf{DenseNet121} \\
+ & \textbf{AVE+WCEL} & \textbf{MAX+WCEL} & \textbf{LSE+WCEL} & \textbf{AVE+Focal} & \textbf{AVE+WCEL} \\
+\midrule
+Atelectasis & \textbf{0.7460} & 0.7362 & 0.7188 & 0.7048 & 0.7264 \\
+Cardiomegaly & 0.6833 & 0.6561 & 0.6272 & \textbf{0.7433} & 0.6861 \\
+Consolidation & \textbf{0.7757} & 0.7094 & 0.7367 & 0.7341 & 0.7734 \\
+Edema & 0.8823 & 0.8516 & 0.8432 & 0.8593 & \textbf{0.8864} \\
+Effusion & \textbf{0.8194} & 0.8121 & 0.7956 & 0.7914 & 0.7940 \\
+Emphysema & \textbf{0.7937} & 0.7850 & 0.7696 & 0.7796 & 0.7090 \\
+Fibrosis & \textbf{0.6919} & 0.6739 & 0.6224 & 0.6397 & 0.6848 \\
+Hernia & 0.8680 & \textbf{0.9901} & 0.9169 & 0.6303 & 0.6680 \\
+Infiltration & \textbf{0.6516} & 0.5996 & 0.6256 & 0.6365 & 0.6151 \\
+Mass & 0.6864 & 0.6440 & 0.6379 & \textbf{0.6880} & 0.6574 \\
+Nodule & 0.6522 & 0.6407 & 0.6211 & \textbf{0.6535} & 0.6104 \\
+Pleural Thick. & 0.7231 & 0.6952 & 0.6913 & 0.6932 & \textbf{0.7389} \\
+Pneumonia & 0.7068 & 0.5900 & 0.6210 & \textbf{0.7276} & 0.7024 \\
+Pneumothorax & \textbf{0.8082} & 0.7950 & 0.7891 & 0.8046 & 0.7736 \\
+\midrule
+\textbf{Mean AUC} & \textbf{0.7492} & 0.7271 & 0.7155 & 0.7204 & 0.7161 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+Across pooling strategies, \texttt{AVE} ($0.7492$) outperforms \texttt{MAX} ($0.7271$) and \texttt{LSE} ($0.7155$) by $+2.21$ and $+3.37$ AUC points, respectively, indicating that integrating distributed spatial evidence across lung fields is more robust to label noise than single-peak activation selection. Replacing \texttt{W-CEL} with Focal Loss ($\gamma=2.0, \alpha=0.25$) reduces overall macro AUC to $0.7204$—primarily due to severe degradation on ultra-rare Hernia ($0.8680 \rightarrow 0.6303$)—confirming the necessity of explicit inverse-prevalence weighting under extreme multi-label imbalance.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\columnwidth]{../figures/roc_curves_14_classes.png}
+    \caption{Test ROC curves across all 14 thoracic pathologies for the ResNet-50 + Transition Layer + \texttt{W-CEL} baseline ($\text{Mean AUC} = 0.7492$).}
+    \label{fig:roc_curves}
+\end{figure}
+
+\subsection{Clinical Threshold Optimization & Subgroup Fairness Audit}
+Because raw Sigmoid outputs under class-weighted losses are uncalibrated for a default $0.50$ decision boundary, optimal operating points were derived via Youden's $J$ statistic ($J = \text{Sensitivity} + \text{Specificity} - 1$). On the baseline model, this yields clinically actionable sensitivity profiles—such as $93.55\%$ sensitivity at $71.52\%$ specificity for Edema and $80.97\%$ sensitivity at $69.76\%$ specificity for Effusion.
+
+Stratifying test performance across clinical metadata (Table~\ref{tab:subgroup_audit} and Fig.~\ref{fig:subgroup_audit}) uncovers two critical epidemiological shifts:
+\begin{itemize}
+    \item \textbf{Acquisition Geometry Shift (PA vs.\ AP):} Macro AUC drops by $\mathbf{-0.0250}$ from upright outpatient PA views ($0.7419$) to portable bedside AP radiographs ($0.7169$), despite AP scans exhibiting higher pathology prevalence ($52.77\%$ vs.\ $41.06\%$). Portable AP exams introduce cardiac magnification, patient rotation, and overlying ICU support lines that confound visual features.
+    \item \textbf{Age-Related Attenuation:} Discrimination declines monotonically from patients aged $<40$ ($0.7593$) to those aged $40\text{--}65$ ($0.7416$) and $>65$ ($0.7034$), a $\mathbf{-0.0559}$ drop attributable to overlapping age-related parenchymal scarring, osteopenia, and multi-morbidity.
+\end{itemize}
+
+\begin{table}[htbp]
+\centering
+\caption{Epidemiological Subgroup Fairness Audit on Unseen Test Cohort ($N=2,780$)}
+\label{tab:subgroup_audit}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Clinical Subgroup} & \textbf{Images ($n$)} & \textbf{Positive Rate (\%)} & \textbf{Mean Macro AUC} \\
+\midrule
+View: PA (Upright) & 1,768 & 41.06\% & \textbf{0.7419} \\
+View: AP (Portable/ICU) & 1,012 & 52.77\% & 0.7169 \\
+\midrule
+Sex: Female & 1,207 & 49.30\% & \textbf{0.7515} \\
+Sex: Male & 1,573 & 42.28\% & 0.7343 \\
+\midrule
+Age: $<40$ years & 932 & 42.81\% & \textbf{0.7593} \\
+Age: $40\text{--}65$ years & 1,405 & 46.62\% & 0.7416 \\
+Age: $>65$ years & 442 & 46.61\% & 0.7034 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\columnwidth]{../figures/subgroup_fairness_audit.png}
+    \caption{Subgroup macro AUC across radiographic view position, biological sex, and patient age brackets.}
+    \label{fig:subgroup_audit}
+\end{figure}
+
+\subsection{Weakly-Supervised Localization Faithfulness}
+To verify whether classification predictions rely on true anatomical pathology, spatial heatmaps were generated by multiplying transition-layer feature maps ($7 \times 7 \times 2048$) by class-specific prediction weights and evaluated against radiologist bounding boxes from \texttt{BBox\_List\_2017.csv} on unseen test patients (Table~\ref{tab:localization} and Fig.~\ref{fig:cam_bbox}). Across all annotated test cases, the model achieves an overall Mean IoU of $\mathbf{0.1237}$ and $\text{Hit@IoU}\ge 0.10$ of $\mathbf{40.11\%}$ without any bounding-box supervision during training.
+
+\begin{table}[htbp]
+\centering
+\caption{Weakly-Supervised Localization Audit Against Radiologist Bounding Boxes}
+\label{tab:localization}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Pathology} & \textbf{Mean IoU} & \textbf{Hit @ IoU $\ge 0.10$} & \textbf{Hit @ IoU $\ge 0.25$} \\
+\midrule
+Cardiomegaly & \textbf{0.2376} & \textbf{61.54\%} & \textbf{43.59\%} \\
+Pneumonia & 0.1589 & 45.45\% & 27.27\% \\
+Infiltration & 0.1204 & 42.86\% & 21.43\% \\
+Effusion & 0.1164 & 48.65\% & 24.32\% \\
+Pneumothorax & 0.0788 & 36.84\% & 5.26\% \\
+Atelectasis & 0.0661 & 24.14\% & 6.90\% \\
+Mass & 0.0600 & 25.00\% & 8.33\% \\
+Nodule & 0.0157 & 0.00\% & 0.00\% \\
+\midrule
+\textbf{Overall Mean} & \textbf{0.1237} & \textbf{40.11\%} & \textbf{21.47\%} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\columnwidth]{../figures/cam_bbox_localization.png}
+    \caption{Transition-layer Class Activation Maps overlaid with radiologist ground-truth bounding boxes (solid green) and thresholded CAM predictions (dashed red) on unseen test radiographs.}
+    \label{fig:cam_bbox}
+\end{figure}
+
+\section{Discussion & Clinical Implications}
+Our empirical findings highlight two architectural and clinical takeaways for medical imaging pipelines:
+\begin{enumerate}
+    \item \textbf{Resolution Bottleneck for Focal Lesions:} While macro-structural abnormalities spanning large anatomical regions (Cardiomegaly: $61.54\%$ Hit@0.10; Effusion: $48.65\%$) localize reliably, sub-centimeter Nodules yield $0.00\%$ localization hit rate despite achieving $0.6522$ image-level AUC. Downsampling $1024 \times 1024$ radiographs to $224 \times 224$ followed by a $32\times$ backbone stride compresses each spatial grid cell to $32 \times 32$ pixels—exceeding the diameter of typical pulmonary nodules. High-resolution inputs ($512 \times 512$) or multi-scale feature pyramids are therefore essential when focal lesion localization is clinically required.
+    \item \textbf{Need for Domain-Stratified Auditing:} Aggregate test metrics mask a $5.59\%$ AUC drop in patients over 65 and a $2.50\%$ drop on portable AP scans. Clinical AI benchmarks should routinely report subgroup-stratified discrimination and Youden-calibrated operating points prior to deployment.
+\end{enumerate}
+
+\section{Conclusion}
+We presented a rigorous, leakage-free replication and clinical audit of weakly-supervised thoracic disease classification on NIH ChestX-ray14. By combining patient-grouped evaluation, controlled architectural and loss ablations, epidemiological subgroup auditing, and quantitative bounding-box localization analysis, this framework establishes a transparent baseline for reliable medical computer vision research.
+
+\begin{thebibliography}{4}
+\bibitem{wang2017chestx}
+X. Wang, Y. Peng, L. Lu, Z. Lu, M. Bagheri, and R. M. Summers, ``ChestX-ray8: Hospital-scale Chest X-ray Database and Benchmarks on Weakly-Supervised Classification and Localization of Common Thorax Diseases,'' in \textit{Proc. IEEE Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2017, pp. 2097--2106.
+
+\bibitem{he2016deep}
+K. He, X. Zhang, S. Ren, and J. Sun, ``Deep Residual Learning for Image Recognition,'' in \textit{Proc. IEEE Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2016, pp. 770--778.
+
+\bibitem{huang2017densely}
+G. Huang, Z. Liu, L. Van Der Maaten, and K. Q. Weinberger, ``Densely Connected Convolutional Networks,'' in \textit{Proc. IEEE Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2017, pp. 4700--4708.
+
+\bibitem{rajpurkar2017chexnet}
+P. Rajpurkar et al., ``CheXNet: Radiologist-Level Pneumonia Detection on Chest X-Rays with Deep Learning,'' \textit{arXiv preprint arXiv:1711.05225}, 2017.
+\end{thebibliography}
+
+\end{document}
