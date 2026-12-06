@@ -93,7 +93,7 @@ def run_bbox_localization_audit(model_path, n_visual_samples=6):
     )
     cam_model, pred_weights = build_cam_extractor(model)
 
-    bbox_csv = find_file('BBox_list_2017.csv')
+    bbox_csv = find_file('BBox_List_2017.csv')
     splits_csv = find_file('splits_metadata.csv')
 
     bbox_df = pd.read_csv(bbox_csv)
